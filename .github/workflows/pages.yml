@@ -31,7 +31,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name || inputs.tag }}
         run: |
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern web.zip
+          # The release can be published a moment before its zip finishes uploading: wait for it (up to 10 minutes).
+          # web.zip is the name to use; any other single .zip on the release is taken too.
+          zip=""
+          for i in $(seq 1 60); do
+            names=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | select(.state == "uploaded") | .name')
+            zip=$(echo "$names" | grep -x 'web.zip' || true)
+            if [ -z "$zip" ]; then zip=$(echo "$names" | grep '\.zip$' | head -1 || true); fi
+            if [ -n "$zip" ]; then break; fi
+            echo "waiting for the zip on $TAG ($i)"; sleep 10
+          done
+          if [ -z "$zip" ]; then echo "::error::no .zip on release $TAG"; exit 1; fi
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$zip" --output web.zip --clobber
           unzip -q web.zip -d site
           touch site/.nojekyll
           ls -la site site/Build
